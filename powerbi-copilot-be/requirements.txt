@@ -7,6 +7,6 @@ psycopg[binary]==3.3.2
 pymysql==1.2.0
 sqlglot==28.1.0
 openai==2.54.0
-langchain-core==0.3.78
-langchain-openai==0.3.35
-langgraph==0.2.76
+langchain-core==1.3.3
+langchain-openai==1.1.14
+langgraph==1.0.10rc1
