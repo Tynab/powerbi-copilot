@@ -11,6 +11,7 @@ database account.
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
+from sqlglot.optimizer.scope import traverse_scope
 
 from .config import get_settings
 from .schemas import DatabaseKind, SchemaInfo
@@ -77,6 +78,12 @@ _FORBIDDEN_FUNCTIONS = {
 }
 _FORBIDDEN_FUNCTION_PREFIXES = ("pg_", "lo_", "dblink", "txid_")
 
+# System catalogs. PostgreSQL resolves unqualified pg_* names through
+# pg_catalog *before* the search_path, so these are refused even when a user
+# table happens to share the name.
+_SYSTEM_TABLE_PREFIXES = ("pg_",)
+_SYSTEM_NAMESPACES = {"pg_catalog", "information_schema", "mysql", "performance_schema", "sys", "pg_toast"}
+
 
 def _function_name(node: exp.Func) -> str:
     if isinstance(node, exp.Anonymous):
@@ -123,22 +130,24 @@ def validate_and_limit_sql(sql: str, schema: SchemaInfo, dialect: DatabaseKind) 
             if name in _FORBIDDEN_FUNCTIONS or name.startswith(_FORBIDDEN_FUNCTION_PREFIXES):
                 raise UnsafeQueryError(f"Function {name}() is not allowed")
 
-    cte_names = {cte.alias_or_name.lower() for cte in expression.find_all(exp.CTE)}
+    cte_references = _cte_references(expression)
     allowed_tables = {table.name.lower() for table in schema.tables}
     allowed_namespaces = _allowed_namespaces(schema)
 
     referenced_tables: set[str] = set()
     for table in expression.find_all(exp.Table):
+        if id(table) in cte_references:
+            continue
         name = (table.name or "").lower()
         if not name:
             raise UnsafeQueryError("Table functions are not allowed")
         if table.catalog:
             raise UnsafeQueryError("Cross-database references are not allowed")
         namespace = (table.db or "").lower()
+        if namespace in _SYSTEM_NAMESPACES or name.startswith(_SYSTEM_TABLE_PREFIXES):
+            raise UnsafeQueryError("System catalogs are not allowed")
         if namespace and namespace not in allowed_namespaces:
             raise UnsafeQueryError(f"Table {namespace}.{name} is outside the connected schema")
-        if not namespace and name in cte_names:
-            continue
         referenced_tables.add(name)
 
     unknown_tables = referenced_tables - allowed_tables
@@ -149,6 +158,26 @@ def validate_and_limit_sql(sql: str, schema: SchemaInfo, dialect: DatabaseKind) 
 
     limited = _apply_row_limit(expression, get_settings().max_query_rows)
     return limited.sql(dialect=sqlglot_dialect)
+
+
+def _cte_references(expression: exp.Expression) -> set[int]:
+    """Ids of Table nodes that point to a CTE visible *in their own scope*.
+
+    Collecting CTE names globally is not enough: a CTE called ``pg_user`` inside
+    a subquery must not hide a reference to the real ``pg_user`` outside it.
+    """
+    try:
+        scopes = traverse_scope(expression)
+    except Exception as exc:  # sqlglot raises several error types for odd queries
+        raise UnsafeQueryError(f"Could not analyse the query: {exc}") from exc
+
+    references: set[int] = set()
+    for scope in scopes:
+        visible = {name.lower() for name in scope.cte_sources}
+        for table in scope.tables:
+            if not table.db and not table.catalog and (table.name or "").lower() in visible:
+                references.add(id(table))
+    return references
 
 
 def _apply_row_limit(expression: exp.Query, max_rows: int) -> exp.Query:

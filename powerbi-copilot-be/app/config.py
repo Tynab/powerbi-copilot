@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -18,16 +18,36 @@ class Settings(BaseSettings):
     # One or more origins, comma separated. FRONTEND_ORIGIN is kept for older .env files.
     frontend_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://127.0.0.1:3000"]
     frontend_origin: str | None = None
+
+    # Optional shared secret. When set, every /api/* call except /api/meta must
+    # send it in the X-API-Key header.
+    app_api_key: str | None = None
+
     openai_api_key: str | None = None
     openai_model: str = "gpt-5-mini"
-    max_query_rows: int = 500
-    query_timeout_seconds: int = 20
-    # Optional allow-list of database hosts the backend may connect to.
-    # Empty means any host the user types (fine for a local, single-user setup).
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    llm_max_retries: int = Field(default=1, ge=0, le=5)
+    # How many LLM-backed requests may run at the same time; extra ones get 429.
+    max_concurrent_llm_requests: int = Field(default=4, gt=0)
+    # Send sample query rows to the LLM to write answers and insights.
+    # False keeps row values on the server; the model then sees column names only.
+    llm_send_rows: bool = True
+
+    max_query_rows: int = Field(default=500, gt=0, le=100_000)
+    query_timeout_seconds: int = Field(default=20, gt=0, le=600)
+    # Longer text/binary cells are cut, and a result stops growing past this many bytes.
+    max_cell_chars: int = Field(default=2_000, gt=0)
+    max_result_bytes: int = Field(default=5_000_000, gt=0)
+
+    # Optional allow-list of database hosts. Empty = any host except blocked ranges.
     allowed_db_hosts: Annotated[list[str], NoDecode] = []
-    max_connections: int = 20
-    connection_ttl_minutes: int = 120
-    max_schema_tables: int = 80
+    # Refuse hosts that resolve to private / loopback addresses (10.x, 192.168.x, 127.x ...).
+    # Link-local and cloud metadata addresses (169.254.x, fe80::) are always refused.
+    block_private_db_hosts: bool = False
+
+    max_connections: int = Field(default=20, gt=0)
+    connection_ttl_minutes: int = Field(default=120, ge=0)
+    max_schema_tables: int = Field(default=80, gt=0)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -35,6 +55,13 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_csv(cls, value: object) -> list[str]:
         return _split_csv(value)
+
+    @field_validator("app_api_key", "openai_api_key", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def cors_origins(self) -> list[str]:

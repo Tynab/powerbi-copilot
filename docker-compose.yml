@@ -3,7 +3,8 @@
 # Open http://localhost:3000 and connect with:
 #   host demo-db, port 5432, database sales_demo, user copilot_reader,
 #   password reader_demo, schema public, SSL off.
-# The demo passwords below are for local use only.
+# The demo passwords below are for local use only. Ports are published on
+# 127.0.0.1 only, so other machines on your network cannot reach the backend.
 
 services:
   demo-db:
@@ -28,8 +29,9 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5-mini}
       FRONTEND_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       ALLOWED_DB_HOSTS: ${ALLOWED_DB_HOSTS:-}
+      APP_API_KEY: ${APP_API_KEY:-}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       demo-db:
         condition: service_healthy
@@ -40,7 +42,7 @@ services:
       args:
         NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       backend:
         condition: service_healthy

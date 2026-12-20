@@ -237,3 +237,52 @@ def test_blocks_empty_sql(sql: str):
 def test_reports_invalid_sql():
     with pytest.raises(UnsafeQueryError):
         pg("SELEC id FRM orders")
+
+
+# --- CTE scope and system catalogs ---------------------------------------------
+
+
+def test_cte_name_does_not_hide_a_real_table_outside_its_scope():
+    sql = "SELECT * FROM (WITH pg_user AS (SELECT id FROM orders) SELECT id FROM pg_user) a CROSS JOIN pg_user"
+    with pytest.raises(UnsafeQueryError):
+        pg(sql)
+
+
+def test_cte_name_shadowing_unknown_table_outside_scope():
+    sql = "SELECT * FROM (WITH secrets AS (SELECT id FROM orders) SELECT id FROM secrets) a JOIN secrets s ON 1 = 1"
+    with pytest.raises(UnsafeQueryError, match="Unknown table"):
+        pg(sql)
+
+
+def test_nested_cte_reference_in_its_own_scope_is_fine():
+    assert pg("SELECT * FROM (WITH recent AS (SELECT id FROM orders) SELECT id FROM recent) AS r")
+
+
+def test_cte_visible_in_subquery_of_the_same_with():
+    assert pg("WITH recent AS (SELECT id FROM orders) SELECT * FROM orders WHERE id IN (SELECT id FROM recent)")
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM pg_user", "SELECT * FROM pg_settings", "SELECT * FROM pg_stat_activity"])
+def test_unqualified_postgres_catalogs_are_blocked(sql: str):
+    with pytest.raises(UnsafeQueryError, match="System catalogs"):
+        pg(sql)
+
+
+def test_user_table_named_like_a_catalog_is_still_blocked():
+    schema = SchemaInfo(dialect="postgresql", database="demo", tables=[TableInfo(name="pg_user", columns=[])])
+    with pytest.raises(UnsafeQueryError, match="System catalogs"):
+        validate_and_limit_sql("SELECT * FROM pg_user", schema, "postgresql")
+
+
+def test_mysql_system_databases_are_blocked():
+    with pytest.raises(UnsafeQueryError, match="System catalogs"):
+        my("SELECT * FROM performance_schema.threads")
+
+
+def test_schema_qualifier_is_case_insensitive():
+    assert pg('SELECT id FROM "Public".orders')
+
+
+def test_colon_and_percent_inside_literals_survive():
+    sql = pg("SELECT id FROM orders WHERE status LIKE '%:x%'")
+    assert "'%:x%'" in sql

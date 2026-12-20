@@ -96,8 +96,13 @@ def test_postgres_heuristic_dashboard_in_named_schema(postgres_schema: str):
 
 def test_postgres_session_is_read_only(postgres_schema: str):
     source = _connect("postgresql", POSTGRES_URL, schema_name=postgres_schema)
-    with pytest.raises(SQLAlchemyError, match="read-only"):
-        execute_read_query(source, 'INSERT INTO "Orders" (region, amount) VALUES (\'x\', 1)')
+    insert = 'INSERT INTO "Orders" (region, amount) VALUES (\'x\', 1)'
+    # The query path streams through a server-side cursor, which cannot hold an INSERT at all.
+    with pytest.raises(SQLAlchemyError):
+        execute_read_query(source, insert)
+    # And a plain statement on the same pooled session is refused as read-only.
+    with source.engine.connect() as connection, pytest.raises(SQLAlchemyError, match="read-only"):
+        connection.exec_driver_sql(insert)
     rows = execute_read_query(source, 'SELECT COUNT(*) AS n FROM "Orders"')
     assert rows == [{"n": 4}]
 
@@ -179,3 +184,18 @@ def test_mysql_statement_timeout_is_set(mysql_table: str, short_timeout: None):
     with source.engine.connect() as connection:
         value = connection.execute(text("SELECT @@SESSION.max_execution_time")).scalar()
     assert int(value) == 1000
+
+
+def test_mysql_accepts_schema_equal_to_database(mysql_table: str):
+    database = urlparse(MYSQL_URL).path.lstrip("/")
+    source = _connect("mysql", MYSQL_URL, schema_name=database)
+    assert source.schema_name is None
+    assert mysql_table in [table.name for table in source.schema.tables]
+
+
+def test_postgres_streaming_respects_cell_limit(postgres_schema: str, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("MAX_CELL_CHARS", "20")
+    get_settings.cache_clear()
+    source = _connect("postgresql", POSTGRES_URL, schema_name=postgres_schema)
+    rows = execute_read_query(source, "SELECT repeat('x', 5000) AS big, ':not_a_param' AS c")
+    assert rows == [{"big": "x" * 20 + "…", "c": ":not_a_param"}]

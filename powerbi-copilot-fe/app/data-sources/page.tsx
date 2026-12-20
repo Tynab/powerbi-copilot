@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { DataSourceForm } from "@/components/data-source-form";
 import { api } from "@/lib/api";
-import { saveConnection } from "@/lib/connection-store";
+import { loadConnection, saveConnection } from "@/lib/connection-store";
 import type { DataSourceConnectInput } from "@/lib/types";
 
 export default function DataSourcesPage() {
@@ -18,6 +18,11 @@ export default function DataSourcesPage() {
     setConnecting(true);
     try {
       const response = await api.connect(input);
+      // Drop the previous connection on the backend instead of leaving it to expire.
+      const previous = loadConnection();
+      if (previous && previous.connection_id !== response.connection_id) {
+        await api.disconnect(previous.connection_id).catch(() => undefined);
+      }
       saveConnection(response);
       router.push("/");
       return response;
@@ -27,7 +32,7 @@ export default function DataSourcesPage() {
   };
 
   return (
-    <main className="min-h-screen px-5 py-7 md:px-10">
+    <main className="px-5 py-7 md:px-10">
       <div className="mx-auto max-w-4xl">
         <Link href="/" className="text-sm font-semibold text-[#536be8]">
           ← Back to dashboard

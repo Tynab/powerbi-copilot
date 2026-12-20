@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chartOption } from "@/lib/chart-options";
+import { buildSeries, chartOption } from "@/lib/chart-options";
 import type { Widget } from "@/lib/types";
 
 function widget(overrides: Partial<Widget>): Widget {
@@ -88,5 +88,29 @@ describe("chartOption", () => {
     const option = chartOption(widget({ x_field: "day", value_field: "value", data: [{ day: "Mon", value: 4 }] }));
     const [series] = option.series as Series[];
     expect(series.data).toEqual([4]);
+  });
+
+  it("pivots rows by series_field", () => {
+    const pivot = widget({
+      chart_type: "line",
+      x_field: "month",
+      y_fields: ["revenue"],
+      series_field: "channel",
+      data: [
+        { month: "2026-01", channel: "Online", revenue: 10 },
+        { month: "2026-01", channel: "Retail", revenue: 4 },
+        { month: "2026-02", channel: "Online", revenue: 12 },
+      ],
+    });
+    const { labels, series } = buildSeries(pivot, "month", ["revenue"]);
+    expect(labels).toEqual(["2026-01", "2026-02"]);
+    expect(series).toEqual([
+      { name: "Online", data: [10, 12] },
+      { name: "Retail", data: [4, null] },
+    ]);
+    const option = chartOption(pivot);
+    expect((option.series as Series[]).map((item) => item.name)).toEqual(["Online", "Retail"]);
+    expect((option.xAxis as { data: string[] }).data).toEqual(["2026-01", "2026-02"]);
+    expect(option.legend).toBeDefined();
   });
 });

@@ -12,7 +12,18 @@ from app.datasources import DataSource, introspect_schema, registry
 @pytest.fixture(autouse=True)
 def clean_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Run every test without a real OpenAI key and with default limits."""
-    for name in ("OPENAI_API_KEY", "ALLOWED_DB_HOSTS", "MAX_QUERY_ROWS", "QUERY_TIMEOUT_SECONDS"):
+    for name in (
+        "OPENAI_API_KEY",
+        "APP_API_KEY",
+        "ALLOWED_DB_HOSTS",
+        "BLOCK_PRIVATE_DB_HOSTS",
+        "MAX_QUERY_ROWS",
+        "MAX_CELL_CHARS",
+        "MAX_RESULT_BYTES",
+        "QUERY_TIMEOUT_SECONDS",
+        "LLM_SEND_ROWS",
+        "MAX_CONCURRENT_LLM_REQUESTS",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "")
     get_settings.cache_clear()

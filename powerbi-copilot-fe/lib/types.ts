@@ -1,4 +1,5 @@
 export type DatabaseKind = "postgresql" | "mysql";
+export type SslMode = "prefer" | "require" | "verify-full";
 export type ChartType = "kpi" | "bar" | "line" | "area" | "pie" | "scatter" | "table";
 export type NumberFormat = "number" | "integer" | "decimal" | "percent" | "currency" | "compact";
 
@@ -30,7 +31,7 @@ export type DataSourceConnectInput = {
   username: string;
   password: string;
   schema_name?: string | null;
-  use_ssl: boolean;
+  ssl_mode: SslMode;
 };
 
 export type DataSourceConnectResponse = {
@@ -79,4 +80,5 @@ export type MetaResponse = {
   app_name: string;
   model: string;
   copilot_mode: "openai" | "heuristic";
+  auth_required?: boolean;
 };
