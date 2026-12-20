@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint + tests on PostgreSQL & MySQL)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: powerbi-copilot-be
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # Throwaway CI database: trust auth, so no password lives in this file.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: copilot_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    env:
+      POSTGRES_TEST_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      MYSQL_TEST_URL: mysql://root@127.0.0.1:3306/copilot_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: powerbi-copilot-be/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest --cov=app --cov-report=term-missing
+
+  frontend:
+    name: Frontend (lint, types, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: powerbi-copilot-fe
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: powerbi-copilot-fe/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and start the stack
+        run: docker compose up --build -d --wait --wait-timeout 300
+      - name: Backend health
+        run: curl -fsS http://localhost:8000/health
+      - name: Frontend serves the dashboard
+        run: curl -fsS http://localhost:3000 | grep -q "Data Augmented BI Copilot"
+      - name: Connect to the demo database and build an overview
+        run: |
+          set -euo pipefail
+          # Use the demo reader account defined in demo/init.sql.
+          payload=$(python3 .github/scripts/demo_connect_payload.py demo/init.sql)
+          connection=$(curl -fsS -X POST http://localhost:8000/api/datasources/connect \
+            -H 'Content-Type: application/json' -d "$payload")
+          id=$(echo "$connection" | python3 -c 'import json,sys; print(json.load(sys.stdin)["connection_id"])')
+          curl -fsS -X POST http://localhost:8000/api/dashboard/generate \
+            -H 'Content-Type: application/json' -d "{\"connection_id\":\"$id\"}" \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["mode"]=="heuristic", d; assert len(d["widgets"])>=5, d; assert not d["warnings"], d["warnings"]; print([w["title"] for w in d["widgets"]])'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose down -v

@@ -40,6 +40,9 @@ export function DataSourceForm({
       await onConnect({
         ...form,
         kind,
+        host: form.host.trim(),
+        database: form.database.trim(),
+        username: form.username.trim(),
         schema_name: form.schema_name?.trim() || null,
       });
     } catch (reason) {
@@ -52,7 +55,7 @@ export function DataSourceForm({
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">Connect data source</h2>
-          <p className="mt-1 text-xs text-[#9aa4b2]">Credentials are kept in backend memory for this running session.</p>
+          <p className="mt-1 text-xs text-[#9aa4b2]">Credentials are kept in backend memory only, never in the browser.</p>
         </div>
         <div className="grid size-10 place-items-center rounded-lg bg-[#f2c94c]/12 text-[#f2c94c]">
           <PlugZap size={18} />
@@ -77,7 +80,7 @@ export function DataSourceForm({
           <input required value={form.host} onChange={(event) => setForm({ ...form, host: event.target.value })} placeholder="db.example.com" />
         </Field>
         <Field icon={<Database size={14} />} label="Port">
-          <input required type="number" value={form.port} onChange={(event) => setForm({ ...form, port: Number(event.target.value) })} />
+          <input required type="number" min={1} max={65535} value={form.port} onChange={(event) => setForm({ ...form, port: Number(event.target.value) })} />
         </Field>
         <Field icon={<Database size={14} />} label="Database">
           <input required value={form.database} onChange={(event) => setForm({ ...form, database: event.target.value })} placeholder="analytics" />
@@ -89,7 +92,7 @@ export function DataSourceForm({
           <input required value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} placeholder="readonly_user" />
         </Field>
         <Field icon={<Lock size={14} />} label="Password">
-          <input required type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="••••••••" />
+          <input required type="password" autoComplete="current-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="••••••••" />
         </Field>
       </div>
 
@@ -98,7 +101,7 @@ export function DataSourceForm({
         Require SSL/TLS
       </label>
 
-      {error && <div className="mt-3 rounded-md border border-[#6a3235] bg-[#351f25] px-3 py-2 text-xs text-[#ffb1b1]">{error}</div>}
+      {error && <div role="alert" className="mt-3 rounded-md border border-[#6a3235] bg-[#351f25] px-3 py-2 text-xs text-[#ffb1b1]">{error}</div>}
 
       <button className="mt-5 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#f2c94c] text-sm font-semibold text-[#161616] hover:bg-[#f7d968]" disabled={connecting} type="submit">
         {connecting ? <LoaderCircle className="animate-spin" size={16} /> : <PlugZap size={16} />}

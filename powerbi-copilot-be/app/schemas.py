@@ -1,7 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
-
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 DatabaseKind = Literal["postgresql", "mysql"]
 ChartType = Literal["kpi", "bar", "line", "area", "pie", "scatter", "table"]
@@ -17,6 +16,19 @@ class DataSourceConnectRequest(BaseModel):
     password: SecretStr
     schema_name: str | None = Field(default=None, max_length=255)
     use_ssl: bool = True
+
+    @field_validator("host", "database", "username", mode="before")
+    @classmethod
+    def _strip_required(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("schema_name", mode="before")
+    @classmethod
+    def _blank_schema_is_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
 
 
 class ColumnInfo(BaseModel):
@@ -102,12 +114,17 @@ class WidgetResult(BaseModel):
 
 
 class CopilotQueryRequest(BaseModel):
-    connection_id: str
+    connection_id: str = Field(min_length=1, max_length=64)
     prompt: str = Field(min_length=3, max_length=1_500)
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def _strip_prompt(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class DashboardRequest(BaseModel):
-    connection_id: str
+    connection_id: str = Field(min_length=1, max_length=64)
     objective: str | None = Field(default=None, max_length=1_000)
 
 
@@ -116,6 +133,7 @@ class DashboardResponse(BaseModel):
     message: str
     mode: Literal["openai", "heuristic"]
     widgets: list[WidgetResult]
+    warnings: list[str] = Field(default_factory=list)
     database_schema: SchemaInfo = Field(alias="schema")
 
     model_config = ConfigDict(populate_by_name=True)
