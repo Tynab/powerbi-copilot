@@ -58,11 +58,20 @@ export type Widget = {
   };
 };
 
+export type DataSourceSummary = {
+  connection_id: string;
+  kind: DatabaseKind;
+  database: string;
+  schema_name?: string | null;
+  table_count: number;
+};
+
 export type DashboardResponse = {
   title: string;
   message: string;
   mode: "openai" | "heuristic";
   widgets: Widget[];
+  warnings?: string[];
   schema: SchemaInfo;
 };
 

@@ -1,0 +1,49 @@
+# Local stack: backend + frontend + a demo PostgreSQL with sample sales data.
+#   docker compose up --build
+# Open http://localhost:3000 and connect with:
+#   host demo-db, port 5432, database sales_demo, user copilot_reader,
+#   password reader_demo, schema public, SSL off.
+# The demo passwords below are for local use only.
+
+services:
+  demo-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sales_demo
+      POSTGRES_USER: demo_admin
+      POSTGRES_PASSWORD: demo_admin_password
+    volumes:
+      - ./demo/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - demo-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo_admin -d sales_demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./powerbi-copilot-be
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5-mini}
+      FRONTEND_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      ALLOWED_DB_HOSTS: ${ALLOWED_DB_HOSTS:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      demo-db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./powerbi-copilot-fe
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  demo-db-data:

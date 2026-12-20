@@ -1,5 +1,7 @@
 .env.local
 .next
 node_modules
+coverage
+tests
 npm-debug.log
 .DS_Store
