@@ -96,8 +96,13 @@ def test_postgres_heuristic_dashboard_in_named_schema(postgres_schema: str):
 
 def test_postgres_session_is_read_only(postgres_schema: str):
     source = _connect("postgresql", POSTGRES_URL, schema_name=postgres_schema)
-    with pytest.raises(SQLAlchemyError, match="read-only"):
-        execute_read_query(source, 'INSERT INTO "Orders" (region, amount) VALUES (\'x\', 1)')
+    insert = 'INSERT INTO "Orders" (region, amount) VALUES (\'x\', 1)'
+    # The query path streams through a server-side cursor, which cannot hold an INSERT at all.
+    with pytest.raises(SQLAlchemyError):
+        execute_read_query(source, insert)
+    # And a plain statement on the same pooled session is refused as read-only.
+    with source.engine.connect() as connection, pytest.raises(SQLAlchemyError, match="read-only"):
+        connection.exec_driver_sql(insert)
     rows = execute_read_query(source, 'SELECT COUNT(*) AS n FROM "Orders"')
     assert rows == [{"n": 4}]
 
