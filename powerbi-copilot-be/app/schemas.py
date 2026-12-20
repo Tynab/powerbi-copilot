@@ -5,6 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 DatabaseKind = Literal["postgresql", "mysql"]
 ChartType = Literal["kpi", "bar", "line", "area", "pie", "scatter", "table"]
 NumberFormat = Literal["number", "integer", "decimal", "percent", "currency", "compact"]
+# prefer: TLS when the server offers it. require: always encrypted, certificate not checked.
+# verify-full: encrypted and the server certificate + host name are checked against system CAs.
+SslMode = Literal["prefer", "require", "verify-full"]
 
 
 class DataSourceConnectRequest(BaseModel):
@@ -15,7 +18,25 @@ class DataSourceConnectRequest(BaseModel):
     username: str = Field(min_length=1, max_length=255)
     password: SecretStr
     schema_name: str | None = Field(default=None, max_length=255)
-    use_ssl: bool = True
+    ssl_mode: SslMode = "require"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_use_ssl(cls, data: object) -> object:
+        # Older clients send use_ssl: true/false instead of ssl_mode.
+        if isinstance(data, dict) and "ssl_mode" not in data and "use_ssl" in data:
+            data = {**data, "ssl_mode": "require" if data.get("use_ssl") else "prefer"}
+        return data
+
+    @model_validator(mode="after")
+    def _mysql_schema_is_database(self) -> "DataSourceConnectRequest":
+        # In MySQL a "schema" is a database. Reading tables from one and querying
+        # another would show the wrong data, so only the connected one is allowed.
+        if self.kind == "mysql" and self.schema_name and self.schema_name != self.database:
+            raise ValueError("For MySQL leave Schema empty (the database is the schema)")
+        if self.kind == "mysql":
+            self.schema_name = None
+        return self
 
     @field_validator("host", "database", "username", mode="before")
     @classmethod
@@ -94,10 +115,6 @@ class DashboardPlan(BaseModel):
     widgets: list[WidgetPlan] = Field(min_length=1, max_length=8)
 
 
-class Insight(BaseModel):
-    message: str = Field(min_length=2, max_length=900)
-
-
 class WidgetResult(BaseModel):
     id: str
     title: str
@@ -143,3 +160,4 @@ class MetaResponse(BaseModel):
     app_name: str
     model: str
     copilot_mode: Literal["openai", "heuristic"]
+    auth_required: bool = False

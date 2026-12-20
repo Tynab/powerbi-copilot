@@ -46,7 +46,7 @@ describe("api client", () => {
         database: "d",
         username: "u",
         password: "p",
-        use_ssl: true,
+        ssl_mode: "require",
       }),
     ).rejects.toThrow("port: Input should be less than 65536");
   });
@@ -65,5 +65,33 @@ describe("api client", () => {
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toMatch(/\/api\/datasources\/a%2Fb$/);
     expect(init.method).toBe("DELETE");
+  });
+
+  it("sends the API key when one is stored", async () => {
+    const fetcher = vi.fn(async () => jsonResponse(200, {}));
+    const api = createApi({ fetcher: fetcher as unknown as typeof fetch, getApiKey: () => "k-123" });
+    await api.meta();
+    const [, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["X-API-Key"]).toBe("k-123");
+  });
+
+  it("reports 401 as unauthorized", async () => {
+    const api = createApi({
+      fetcher: (async () => jsonResponse(401, { detail: "Missing or wrong API key" })) as unknown as typeof fetch,
+      getApiKey: () => null,
+    });
+    const error = (await api.meta().catch((reason: unknown) => reason)) as ApiError;
+    expect(error.isUnauthorized).toBe(true);
+  });
+
+  it("gives up on a request that hangs", async () => {
+    const fetcher = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    const api = createApi({ fetcher: fetcher as unknown as typeof fetch, getApiKey: () => null, timeoutMs: 20 });
+    await expect(api.meta()).rejects.toMatchObject({ status: 408 });
   });
 });

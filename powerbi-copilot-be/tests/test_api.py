@@ -136,3 +136,46 @@ def test_cors_allows_configured_frontend(client: TestClient):
 
 def test_copilot_module_is_importable_without_network():
     assert copilot.DEFAULT_OBJECTIVE
+
+
+def test_api_key_is_required_when_configured(
+    client: TestClient, sqlite_source: DataSource, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("APP_API_KEY", "s3cret-key")
+    get_settings.cache_clear()
+    assert client.get("/api/meta").json()["auth_required"] is True
+    assert client.get("/health").status_code == 200
+
+    url = f"/api/datasources/{sqlite_source.id}"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.get(url, headers={"X-API-Key": "s3cret-key"}).status_code == 200
+    response = client.post("/api/dashboard/generate", json={"connection_id": sqlite_source.id})
+    assert response.status_code == 401
+
+
+def test_no_api_key_needed_by_default(client: TestClient, sqlite_source: DataSource):
+    assert client.get("/api/meta").json()["auth_required"] is False
+    assert client.get(f"/api/datasources/{sqlite_source.id}").status_code == 200
+
+
+def test_busy_copilot_is_429(client: TestClient, sqlite_source: DataSource, monkeypatch: pytest.MonkeyPatch):
+    from app.copilot import LLMBusyError
+
+    def busy(source, prompt):
+        raise LLMBusyError("busy")
+
+    monkeypatch.setattr("app.main.answer_question", busy)
+    response = client.post("/api/copilot/query", json={"connection_id": sqlite_source.id, "prompt": "revenue?"})
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "5"
+
+
+def test_connect_rejects_link_local_host(client: TestClient):
+    response = client.post("/api/datasources/connect", json=connect_payload(host="169.254.169.254"))
+    assert response.status_code == 403
+
+
+def test_connect_rejects_mysql_schema_mismatch(client: TestClient):
+    payload = connect_payload(kind="mysql", port=3306, schema_name="other_db")
+    assert client.post("/api/datasources/connect", json=payload).status_code == 422

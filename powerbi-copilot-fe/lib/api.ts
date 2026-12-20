@@ -7,6 +7,29 @@ import type {
 } from "@/lib/types";
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+export const API_KEY_STORAGE_KEY = "copilot-api-key";
+/** LLM requests can take a while, but the UI should never wait forever. */
+export const REQUEST_TIMEOUT_MS = 180_000;
+
+/** The backend API key (only needed when the backend sets APP_API_KEY). */
+export function readApiKey(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(API_KEY_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeApiKey(value: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) window.localStorage.setItem(API_KEY_STORAGE_KEY, value);
+    else window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+  } catch {
+    // storage unavailable (private mode); the key just is not remembered
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -19,6 +42,10 @@ export class ApiError extends Error {
 
   get isNotFound() {
     return this.status === 404;
+  }
+
+  get isUnauthorized() {
+    return this.status === 401;
   }
 }
 
@@ -38,18 +65,34 @@ function errorMessage(body: unknown, status: number): string {
   return `Request failed with status ${status}`;
 }
 
-async function request<T>(path: string, options?: RequestInit, fetcher: typeof fetch = fetch): Promise<T> {
+type ClientOptions = {
+  fetcher?: typeof fetch;
+  getApiKey?: () => string | null;
+  timeoutMs?: number;
+};
+
+async function request<T>(path: string, options: RequestInit | undefined, client: Required<ClientOptions>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), client.timeoutMs);
+  const apiKey = client.getApiKey();
   let response: Response;
   try {
-    response = await fetcher(`${API_BASE_URL}${path}`, {
+    response = await client.fetcher(`${API_BASE_URL}${path}`, {
       ...options,
+      signal: controller.signal,
       headers: {
         ...(options?.body ? { "Content-Type": "application/json" } : {}),
+        ...(apiKey ? { "X-API-Key": apiKey } : {}),
         ...(options?.headers ?? {}),
       },
     });
   } catch {
+    if (controller.signal.aborted) {
+      throw new ApiError("The backend took too long to answer. Please try again.", 408);
+    }
     throw new ApiError(`Cannot reach the backend at ${API_BASE_URL}. Is it running?`, 0);
+  } finally {
+    clearTimeout(timer);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
@@ -59,32 +102,38 @@ async function request<T>(path: string, options?: RequestInit, fetcher: typeof f
   return (await response.json()) as T;
 }
 
-export function createApi(fetcher: typeof fetch = fetch) {
+export function createApi(options: ClientOptions | typeof fetch = {}) {
+  const settings: ClientOptions = typeof options === "function" ? { fetcher: options } : options;
+  const client: Required<ClientOptions> = {
+    fetcher: settings.fetcher ?? ((...args) => fetch(...args)),
+    getApiKey: settings.getApiKey ?? readApiKey,
+    timeoutMs: settings.timeoutMs ?? REQUEST_TIMEOUT_MS,
+  };
   return {
-    meta: () => request<MetaResponse>("/api/meta", undefined, fetcher),
+    meta: () => request<MetaResponse>("/api/meta", undefined, client),
     connect: (payload: DataSourceConnectInput) =>
       request<DataSourceConnectResponse>(
         "/api/datasources/connect",
         { method: "POST", body: JSON.stringify(payload) },
-        fetcher,
+        client,
       ),
     datasource: (connectionId: string) =>
-      request<DataSourceSummary>(`/api/datasources/${encodeURIComponent(connectionId)}`, undefined, fetcher),
+      request<DataSourceSummary>(`/api/datasources/${encodeURIComponent(connectionId)}`, undefined, client),
     disconnect: (connectionId: string) =>
-      request<void>(`/api/datasources/${encodeURIComponent(connectionId)}`, { method: "DELETE" }, fetcher),
+      request<void>(`/api/datasources/${encodeURIComponent(connectionId)}`, { method: "DELETE" }, client),
     dashboard: (connectionId: string, objective?: string) =>
       request<DashboardResponse>(
         "/api/dashboard/generate",
         { method: "POST", body: JSON.stringify({ connection_id: connectionId, objective: objective || null }) },
-        fetcher,
+        client,
       ),
     copilot: (connectionId: string, prompt: string) =>
       request<DashboardResponse>(
         "/api/copilot/query",
         { method: "POST", body: JSON.stringify({ connection_id: connectionId, prompt }) },
-        fetcher,
+        client,
       ),
   };
 }
 
-export const api = createApi((...args) => fetch(...args));
+export const api = createApi();
